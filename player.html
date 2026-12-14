@@ -1,0 +1,836 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<meta name="referrer" content="no-referrer">
+<meta name="theme-color" content="#0a0d12">
+<title>Live TV · Premium Player</title>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/shaka-player/4.7.11/shaka-player.compiled.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/hls.js/1.5.17/hls.min.js"></script>
+
+<style>
+:root{
+  --bg:#0a0d12;
+  --surface:#151920;
+  --surface-2:#1e242d;
+  --surface-3:#2a323d;
+  --border:rgba(255,255,255,.08);
+  --border-hi:rgba(255,255,255,.16);
+  --text:#eef1f5;
+  --text-muted:#8d95a3;
+  --text-dim:#6b7380;
+  --accent:#e50914;
+  --accent-hi:#ff1f2a;
+  --success:#1db954;
+  --radius:14px;
+  --radius-sm:10px;
+  --shadow:0 8px 32px rgba(0,0,0,.5);
+  --shadow-hi:0 16px 48px rgba(0,0,0,.7);
+}
+
+*{margin:0;padding:0;box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{width:100%;height:100%;background:var(--bg);color:var(--text);overflow:hidden;
+  font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",sans-serif;
+  font-size:14px;-webkit-font-smoothing:antialiased}
+
+#app{position:fixed;inset:0;background:#000;overflow:hidden}
+#video{position:absolute;inset:0;width:100%;height:100%;background:#000;object-fit:contain;transition:object-fit .25s ease}
+
+/* ════════════════════ OVERLAYS ════════════════════ */
+.overlay{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;
+  gap:20px;background:rgba(0,0,0,.86);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);
+  z-index:50;transition:opacity .3s ease,visibility .3s ease}
+.overlay.hidden{opacity:0;visibility:hidden;pointer-events:none}
+
+.spinner{width:56px;height:56px;border:3px solid rgba(255,255,255,.1);border-top-color:var(--accent);
+  border-radius:50%;animation:spin .8s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+
+.overlay-icon{width:64px;height:64px;color:var(--accent);opacity:.9}
+.overlay-title{font-size:20px;font-weight:700;color:#fff;text-align:center;padding:0 24px}
+.overlay-text{font-size:14px;color:var(--text-muted);text-align:center;max-width:340px;padding:0 24px;line-height:1.6}
+.overlay-btn{padding:12px 28px;background:var(--accent);color:#fff;border:0;border-radius:999px;
+  font-size:14px;font-weight:700;cursor:pointer;transition:all .2s;box-shadow:0 6px 20px rgba(229,9,20,.4)}
+.overlay-btn:hover{background:var(--accent-hi);transform:translateY(-1px);box-shadow:0 8px 28px rgba(229,9,20,.55)}
+.overlay-btn:active{transform:translateY(0)}
+
+/* ════════════════════ CONTROLS ════════════════════ */
+.controls-top{position:absolute;top:0;left:0;right:0;z-index:30;padding:12px 16px 40px;
+  display:flex;align-items:center;gap:12px;pointer-events:none;
+  background:linear-gradient(to bottom,rgba(0,0,0,.7) 0%,rgba(0,0,0,.3) 60%,transparent 100%);
+  opacity:0;transform:translateY(-8px);transition:opacity .25s,transform .25s}
+.controls-bottom{position:absolute;bottom:0;left:0;right:0;z-index:30;padding:40px 16px 16px;
+  display:flex;align-items:center;gap:10px;pointer-events:none;
+  background:linear-gradient(to top,rgba(0,0,0,.75) 0%,rgba(0,0,0,.35) 55%,transparent 100%);
+  opacity:0;transform:translateY(8px);transition:opacity .25s,transform .25s}
+#app.controls-show .controls-top,
+#app.controls-show .controls-bottom{opacity:1;transform:none}
+#app.controls-show .controls-top>*,
+#app.controls-show .controls-bottom>*{pointer-events:auto}
+#app.paused .controls-top,
+#app.paused .controls-bottom{opacity:1;transform:none}
+#app.paused .controls-top>*,
+#app.paused .controls-bottom>*{pointer-events:auto}
+#app.hide-cursor{cursor:none}
+
+.icon-btn{width:40px;height:40px;flex:none;display:grid;place-items:center;padding:0;
+  background:transparent;border:0;border-radius:50%;color:#fff;cursor:pointer;
+  transition:background .2s,transform .15s}
+.icon-btn:hover{background:rgba(255,255,255,.14)}
+.icon-btn:active{transform:scale(.9)}
+.icon-btn svg{width:22px;height:22px;display:block}
+.icon-btn.primary{width:46px;height:46px;background:#fff;color:#000;box-shadow:0 6px 20px rgba(0,0,0,.4)}
+.icon-btn.primary:hover{background:#fff;transform:scale(1.06)}
+.icon-btn.primary svg{width:22px;height:22px}
+.icon-btn.on{background:var(--accent);color:#fff}
+
+.channel-name-top{flex:1;min-width:0;font-size:14px;font-weight:600;color:#fff;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+  text-shadow:0 2px 8px rgba(0,0,0,.6)}
+
+.volume-wrap{display:flex;align-items:center;border-radius:999px;transition:background .2s}
+.volume-wrap:hover,.volume-wrap.open{background:rgba(14,17,24,.5)}
+.volume-wrap input{-webkit-appearance:none;appearance:none;width:0;opacity:0;height:4px;margin:0;
+  border-radius:999px;cursor:pointer;
+  background:linear-gradient(to right,#fff var(--vp,100%),rgba(255,255,255,.25) var(--vp,100%));
+  transition:width .25s cubic-bezier(.2,.8,.2,1),opacity .2s,margin .25s}
+.volume-wrap:hover input,.volume-wrap.open input,.volume-wrap:focus-within input{width:84px;opacity:1;margin:0 14px 0 0}
+.volume-wrap input::-webkit-slider-thumb{-webkit-appearance:none;width:13px;height:13px;border-radius:50%;
+  background:#fff;box-shadow:0 1px 5px rgba(0,0,0,.5)}
+.volume-wrap input::-moz-range-thumb{width:13px;height:13px;border-radius:50%;background:#fff;border:0;
+  box-shadow:0 1px 5px rgba(0,0,0,.5)}
+
+.spacer{flex:1;min-width:8px}
+
+.fit-badge{font-size:11px;font-weight:800;color:var(--text);background:rgba(14,17,24,.7);
+  border:1px solid var(--border);padding:6px 12px;border-radius:999px;letter-spacing:.05em;
+  cursor:pointer;transition:all .2s;pointer-events:auto;white-space:nowrap}
+.fit-badge:hover{background:rgba(255,255,255,.14);border-color:var(--border-hi)}
+
+/* ════════════════════ CHANNELS PANEL ════════════════════ */
+#channelsPanel{position:fixed;top:0;left:0;bottom:0;width:min(420px,88vw);z-index:100;
+  background:rgba(11,13,18,.98);backdrop-filter:blur(24px);-webkit-backdrop-filter:blur(24px);
+  border-right:1px solid var(--border);display:flex;flex-direction:column;
+  transform:translateX(-100%);transition:transform .32s cubic-bezier(.2,.8,.2,1);
+  box-shadow:8px 0 40px rgba(0,0,0,.6)}
+#channelsPanel.open{transform:none}
+#channelsPanel::before{content:"";position:absolute;top:0;left:0;right:0;height:1px;
+  background:linear-gradient(90deg,transparent,rgba(229,9,20,.6),transparent)}
+
+.panel-header{padding:20px 20px 14px;border-bottom:1px solid var(--border);flex:none}
+.panel-header h2{font-size:18px;font-weight:700;margin-bottom:4px}
+.panel-header p{font-size:12px;color:var(--text-muted)}
+.panel-search{position:relative;margin-top:14px}
+.panel-search input{width:100%;padding:11px 14px 11px 40px;background:var(--surface);border:1px solid var(--border);
+  border-radius:var(--radius-sm);color:var(--text);font-size:13px;outline:none;transition:border .2s}
+.panel-search input:focus{border-color:var(--accent)}
+.panel-search svg{position:absolute;left:13px;top:50%;transform:translateY(-50%);width:16px;height:16px;
+  color:var(--text-dim);pointer-events:none}
+
+.panel-body{flex:1;overflow-y:auto;padding:16px 20px 24px;scrollbar-width:thin;
+  scrollbar-color:rgba(255,255,255,.15) transparent}
+.panel-body::-webkit-scrollbar{width:8px}
+.panel-body::-webkit-scrollbar-thumb{background:rgba(255,255,255,.15);border-radius:4px}
+
+.channel-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:10px}
+.channel-card{display:flex;flex-direction:column;align-items:center;padding:14px 8px 10px;
+  background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);
+  cursor:pointer;transition:all .18s;position:relative;overflow:hidden}
+.channel-card:hover{background:var(--surface-2);border-color:var(--border-hi);transform:translateY(-2px)}
+.channel-card.active{background:rgba(229,9,20,.14);border-color:var(--accent)}
+.channel-card.active::after{content:"";position:absolute;top:8px;right:8px;width:8px;height:8px;
+  border-radius:50%;background:var(--accent);box-shadow:0 0 10px var(--accent);animation:pulse 1.4s ease infinite}
+@keyframes pulse{0%,100%{opacity:.5}50%{opacity:1}}
+.channel-card .logo{width:100%;aspect-ratio:1;display:grid;place-items:center;
+  background:linear-gradient(135deg,rgba(255,255,255,.04),rgba(255,255,255,0));
+  border-radius:8px;overflow:hidden;margin-bottom:8px}
+.channel-card .logo img{width:85%;height:85%;object-fit:contain}
+.channel-card .logo .placeholder{width:50%;height:50%;color:var(--text-dim)}
+.channel-card .name{font-size:11px;font-weight:600;text-align:center;line-height:1.3;
+  color:var(--text);overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+
+.panel-empty{padding:60px 20px;text-align:center;color:var(--text-muted);font-size:13px}
+.panel-empty svg{width:48px;height:48px;margin-bottom:12px;opacity:.4;display:block;margin-inline:auto}
+
+/* ════════════════════ CHANNEL BACKDROP ════════════════════ */
+#panelBackdrop{position:fixed;inset:0;z-index:99;background:rgba(0,0,0,.6);
+  opacity:0;visibility:hidden;transition:opacity .3s,visibility .3s;backdrop-filter:blur(4px)}
+#panelBackdrop.show{opacity:1;visibility:visible}
+
+/* ════════════════════ TOAST ════════════════════ */
+#toast{position:fixed;top:20px;left:50%;transform:translate(-50%,-20px);z-index:200;
+  background:rgba(14,17,24,.94);border:1px solid var(--border);color:#fff;
+  padding:10px 18px;border-radius:999px;font-size:13px;font-weight:600;
+  opacity:0;transition:opacity .25s,transform .25s;pointer-events:none;
+  box-shadow:var(--shadow);max-width:88%;text-align:center}
+#toast.show{opacity:1;transform:translate(-50%,0)}
+
+/* ════════════════════ LOADING BAR ════════════════════ */
+#loadBar{position:absolute;top:0;left:0;height:3px;width:0;
+  background:linear-gradient(90deg,var(--accent),var(--accent-hi));
+  z-index:40;transition:width .3s ease,opacity .3s;box-shadow:0 0 12px var(--accent)}
+#loadBar.hide{opacity:0}
+
+/* ════════════════════ RESPONSIVE ════════════════════ */
+@media(max-width:640px){
+  .controls-top{padding:10px 12px 36px}
+  .controls-bottom{padding:36px 12px 12px}
+  .icon-btn{width:36px;height:36px}
+  .icon-btn svg{width:19px;height:19px}
+  .icon-btn.primary{width:42px;height:42px}
+  .channel-name-top{font-size:13px}
+  .fit-badge{font-size:10px;padding:5px 10px}
+  .volume-wrap:hover input,.volume-wrap.open input,.volume-wrap:focus-within input{width:64px}
+  #channelsPanel{width:100vw;border-right:0}
+  .channel-grid{grid-template-columns:repeat(auto-fill,minmax(100px,1fr));gap:8px}
+  .panel-header{padding:16px 16px 12px}
+  .panel-body{padding:12px 16px 20px}
+}
+</style>
+</head>
+<body>
+
+<div id="app">
+  <video id="video" autoplay playsinline preload="metadata"></video>
+
+  <!-- Loading Bar -->
+  <div id="loadBar" class="hide"></div>
+
+  <!-- Top Controls -->
+  <div class="controls-top">
+    <button class="icon-btn" id="channelsBtn" title="Channels (c)">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
+    </button>
+    <div class="channel-name-top" id="channelNameTop">Loading...</div>
+    <button class="icon-btn" id="pipBtn" title="Picture in Picture">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="4.5" width="19" height="15" rx="2.5"/><rect x="12" y="11" width="6.5" height="5.5" rx="1"/></svg>
+    </button>
+    <button class="icon-btn" id="fsBtn" title="Fullscreen (f)">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9V5.5A1.5 1.5 0 0 1 5.5 4H9M15 4h3.5A1.5 1.5 0 0 1 20 5.5V9M20 15v3.5a1.5 1.5 0 0 1-1.5 1.5H15M9 20H5.5A1.5 1.5 0 0 1 4 18.5V15"/></svg>
+    </button>
+  </div>
+
+  <!-- Bottom Controls -->
+  <div class="controls-bottom">
+    <button class="icon-btn primary" id="playBtn" title="Play/Pause (space)">
+      <svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.7v12.6c0 .8.9 1.3 1.6.9l10-6.3c.6-.4.6-1.4 0-1.8l-10-6.3C8.9 4.4 8 4.9 8 5.7z"/></svg>
+    </button>
+    <div class="volume-wrap" id="volumeWrap">
+      <button class="icon-btn" id="muteBtn" title="Mute (m)">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5 6.5 9H4a1 1 0 0 0-1 1v4a1 1 0 0 0 1 1h2.5l4.5 4z"/><path d="M15.5 8.6a5 5 0 0 1 0 6.8M18.6 5.6a9 9 0 0 1 0 12.8"/></svg>
+      </button>
+      <input type="range" id="volumeRange" min="0" max="1" step="0.05" value="1" aria-label="Volume">
+    </div>
+    <span class="spacer"></span>
+    <button class="fit-badge" id="fitBtn" title="Video fit mode">CONTAIN</button>
+  </div>
+
+  <!-- Loading Overlay -->
+  <div class="overlay" id="loadingOverlay">
+    <div class="spinner"></div>
+    <div class="overlay-text" id="loadingText">Connecting to channel...</div>
+  </div>
+
+  <!-- Error Overlay -->
+  <div class="overlay hidden" id="errorOverlay">
+    <svg class="overlay-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+    <div class="overlay-title">Playback Error</div>
+    <div class="overlay-text" id="errorMsg">Something went wrong.</div>
+    <button class="overlay-btn" id="retryBtn">Try Again</button>
+  </div>
+</div>
+
+<!-- Channels Panel -->
+<div id="panelBackdrop"></div>
+<aside id="channelsPanel">
+  <div class="panel-header">
+    <h2>Channels</h2>
+    <p id="channelCount">Loading...</p>
+    <div class="panel-search">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+      <input type="search" id="channelSearch" placeholder="Search channels..." autocomplete="off">
+    </div>
+  </div>
+  <div class="panel-body">
+    <div class="channel-grid" id="channelGrid"></div>
+    <div class="panel-empty" id="panelEmpty" style="display:none">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+      <p>No channels found</p>
+    </div>
+  </div>
+</aside>
+
+<div id="toast"></div>
+
+<script>
+/* ════════════════════════════════════════════════════════════════════════
+   CONFIGURATION
+   ════════════════════════════════════════════════════════════════════════ */
+const CONFIG = {
+  // Auto-detect proxy from current origin (Vercel domain)
+  get PROXY() { return window.location.origin + '/api/proxy?url='; },
+  CHANNELS_URL: 'https://allinonereborn2.online/jtv-fetch/jstr4web.json',
+  COOKIE_URL:   'https://allinonereborn2.online/jtv-fetch/jstarcookie/cookie.json',
+  STORAGE_KEY:  'premium_player_state_v1',
+  MAX_URL_RETRIES: 2,          // per URL
+  FIT_MODES: ['contain', 'cover', 'fill'],
+  FIT_LABELS: ['CONTAIN', 'COVER', 'STRETCH'],
+};
+
+/* ════════════════════════════════════════════════════════════════════════
+   STATE
+   ════════════════════════════════════════════════════════════════════════ */
+const state = {
+  channels: [],
+  currentChannel: null,
+  player: null,
+  hls: null,
+  cookie: '',
+  fitIdx: 0,
+  retryCount: 0,
+  destroyInProgress: false,
+  controlsTimer: null,
+  isPlaying: false,
+  volume: 1,
+  muted: false,
+  lastError: null,
+};
+
+/* ════════════════════════════════════════════════════════════════════════
+   DOM REFERENCES
+   ════════════════════════════════════════════════════════════════════════ */
+const $ = id => document.getElementById(id);
+const app = $('app');
+const video = $('video');
+const loadBar = $('loadBar');
+const loadingOverlay = $('loadingOverlay');
+const loadingText = $('loadingText');
+const errorOverlay = $('errorOverlay');
+const errorMsg = $('errorMsg');
+const channelsPanel = $('channelsPanel');
+const panelBackdrop = $('panelBackdrop');
+const channelGrid = $('channelGrid');
+const channelSearch = $('channelSearch');
+const channelNameTop = $('channelNameTop');
+const channelCount = $('channelCount');
+const panelEmpty = $('panelEmpty');
+const toast = $('toast');
+const playBtn = $('playBtn');
+const muteBtn = $('muteBtn');
+const volumeRange = $('volumeRange');
+const volumeWrap = $('volumeWrap');
+const fitBtn = $('fitBtn');
+const fsBtn = $('fsBtn');
+const pipBtn = $('pipBtn');
+const channelsBtn = $('channelsBtn');
+const retryBtn = $('retryBtn');
+
+/* ════════════════════════════════════════════════════════════════════════
+   UTILITIES
+   ════════════════════════════════════════════════════════════════════════ */
+function showToast(msg, ms = 2200) {
+  toast.textContent = msg;
+  toast.classList.add('show');
+  clearTimeout(toast._t);
+  toast._t = setTimeout(() => toast.classList.remove('show'), ms);
+}
+
+function showLoading(text = 'Loading...') {
+  loadingText.textContent = text;
+  loadingOverlay.classList.remove('hidden');
+  errorOverlay.classList.add('hidden');
+  loadBar.classList.remove('hide');
+  loadBar.style.width = '30%';
+  setTimeout(() => { if (loadBar.style.width === '30%') loadBar.style.width = '70%'; }, 400);
+}
+
+function hideLoading() {
+  loadingOverlay.classList.add('hidden');
+  loadBar.style.width = '100%';
+  setTimeout(() => { loadBar.classList.add('hide'); loadBar.style.width = '0'; }, 300);
+}
+
+function showError(msg) {
+  loadingOverlay.classList.add('hidden');
+  loadBar.classList.add('hide');
+  errorMsg.textContent = msg || 'Could not load this channel.';
+  errorOverlay.classList.remove('hidden');
+}
+
+function hideError() {
+  errorOverlay.classList.add('hidden');
+}
+
+function saveState() {
+  try {
+    localStorage.setItem(CONFIG.STORAGE_KEY, JSON.stringify({
+      channelId: state.currentChannel?.id || null,
+      fitIdx: state.fitIdx,
+      volume: state.volume,
+      muted: state.muted,
+    }));
+  } catch (e) {}
+}
+
+function loadSavedState() {
+  try {
+    return JSON.parse(localStorage.getItem(CONFIG.STORAGE_KEY) || '{}');
+  } catch (e) { return {}; }
+}
+
+/* ════════════════════════════════════════════════════════════════════════
+   PROXY FETCH (handles fallback if Vercel proxy fails)
+   ════════════════════════════════════════════════════════════════════════ */
+async function proxyFetch(targetUrl, opts = {}) {
+  const url = CONFIG.PROXY + encodeURIComponent(targetUrl);
+  const res = await fetch(url, { cache: 'no-store', ...opts });
+  if (!res.ok) throw new Error(`Proxy HTTP ${res.status}`);
+  return await res.text();
+}
+
+/* ════════════════════════════════════════════════════════════════════════
+   CHANNEL LOADING
+   ════════════════════════════════════════════════════════════════════════ */
+async function loadChannels() {
+  const text = await proxyFetch(CONFIG.CHANNELS_URL);
+  const json = text.trim().startsWith('[') ? text : '[' + text + ']';
+  return JSON.parse(json);
+}
+
+/* ════════════════════════════════════════════════════════════════════════
+   COOKIE LOADING
+   ════════════════════════════════════════════════════════════════════════ */
+async function loadCookie(channelId) {
+  try {
+    const text = await proxyFetch(CONFIG.COOKIE_URL);
+    const data = JSON.parse(text);
+    const all = [
+      ...(data.successful_results || []),
+      ...(data.failed_results || []),
+    ];
+    for (const item of all) {
+      if (String(item?.channel_id) !== String(channelId)) continue;
+      const u = item?.error_details?.final_url || item?.final_url || '';
+      const m = u.match(/[?&]__hdnea__=([^&]+)/) || u.match(/__hdnea__=([^&]+)/);
+      if (m) return '__hdnea__=' + m[1];
+    }
+    return '';
+  } catch (e) {
+    console.warn('Cookie fetch failed:', e);
+    return '';
+  }
+}
+
+/* ════════════════════════════════════════════════════════════════════════
+   CHANNEL PANEL RENDERING
+   ════════════════════════════════════════════════════════════════════════ */
+function renderChannels(filter = '') {
+  const query = filter.toLowerCase().trim();
+  const filtered = state.channels.filter(ch =>
+    !query || (ch.name || '').toLowerCase().includes(query)
+  );
+
+  channelGrid.innerHTML = '';
+  panelEmpty.style.display = filtered.length === 0 ? 'block' : 'none';
+  channelCount.textContent = filtered.length + ' of ' + state.channels.length + ' channels';
+
+  filtered.forEach(ch => {
+    const card = document.createElement('div');
+    card.className = 'channel-card';
+    if (state.currentChannel && String(ch.id) === String(state.currentChannel.id)) {
+      card.classList.add('active');
+    }
+
+    const logo = ch.logo || '';
+    card.innerHTML = `
+      <div class="logo">
+        ${logo
+          ? `<img src="${logo}" alt="" loading="lazy" onerror="this.style.display='none';this.parentElement.insertAdjacentHTML('afterbegin','<svg class=placeholder viewBox=\\'0 0 24 24\\' fill=\\'none\\' stroke=\\'currentColor\\' stroke-width=\\'1.5\\'><rect x=\\'3\\' y=\\'6\\' width=\\'18\\' height=\\'14\\' rx=\\'2\\'/><path d=\\'m10 11 5 3-5 3z\\'/></svg>')">`
+          : `<svg class="placeholder" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="3" y="6" width="18" height="14" rx="2"/><path d="m10 11 5 3-5 3z"/></svg>`}
+      </div>
+      <div class="name">${escapeHtml(ch.name || 'Channel')}</div>
+    `;
+
+    card.onclick = () => {
+      closePanel();
+      playChannel(ch);
+    };
+    channelGrid.appendChild(card);
+  });
+}
+
+function escapeHtml(s) {
+  return String(s).replace(/[&<>"']/g, c => ({
+    '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'
+  }[c]));
+}
+
+function openPanel() {
+  channelsPanel.classList.add('open');
+  panelBackdrop.classList.add('show');
+}
+function closePanel() {
+  channelsPanel.classList.remove('open');
+  panelBackdrop.classList.remove('show');
+}
+
+/* ════════════════════════════════════════════════════════════════════════
+   PLAYER SETUP (Shaka)
+   ════════════════════════════════════════════════════════════════════════ */
+function initShaka() {
+  shaka.polyfill.installAll();
+  if (!shaka.Player.isBrowserSupported()) {
+    showError('Your browser does not support this player.');
+    return false;
+  }
+  return true;
+}
+
+async function setupPlayer(channel) {
+  // Clean up previous player
+  destroyPlayer();
+
+  if (!state.player) {
+    state.player = new shaka.Player();
+    await state.player.attach(video);
+  }
+
+  // DRM
+  const clearKeys = {};
+  if (channel.keyId && channel.key) {
+    clearKeys[channel.keyId] = channel.key;
+  }
+  if (Array.isArray(channel.keys)) {
+    channel.keys.forEach(k => {
+      if (k.keyId && k.key) clearKeys[k.keyId] = k.key;
+    });
+  }
+
+  state.player.configure({
+    drm: {
+      clearKeys,
+      retryParameters: { maxAttempts: 3, baseDelay: 500, backoffFactor: 2, timeout: 8000 },
+    },
+    streaming: {
+      lowLatencyMode: true,
+      bufferingGoal: 30,
+      rebufferingGoal: 2,
+      bufferBehind: 30,
+      retryParameters: {
+        maxAttempts: 4, baseDelay: 500, backoffFactor: 2, timeout: 10000,
+      },
+    },
+    manifest: {
+      retryParameters: {
+        maxAttempts: 4, baseDelay: 500, backoffFactor: 2, timeout: 10000,
+      },
+    },
+  });
+
+  // Request filter: headers + cookie
+  const netEngine = state.player.getNetworkingEngine();
+  netEngine.registerRequestFilter((type, req) => {
+    req.headers['Referer'] = 'https://www.jiotv.com/';
+    req.headers['User-Agent'] = 'plaYtv/7.1.5';
+    if (state.cookie &&
+        (type === shaka.net.NetworkingEngine.RequestType.MANIFEST ||
+         type === shaka.net.NetworkingEngine.RequestType.SEGMENT)) {
+      req.uris[0] = req.uris[0].split('?')[0] + '?' + state.cookie;
+    }
+  });
+}
+
+function destroyPlayer() {
+  if (state.player) {
+    try { state.player.unload(); } catch (e) {}
+  }
+  if (state.hls) {
+    try { state.hls.destroy(); } catch (e) {}
+    state.hls = null;
+  }
+}
+
+/* ════════════════════════════════════════════════════════════════════════
+   MAIN PLAY FLOW
+   ════════════════════════════════════════════════════════════════════════ */
+async function playChannel(channel) {
+  if (!channel) return;
+  state.currentChannel = channel;
+  state.retryCount = 0;
+  state.lastError = null;
+
+  hideError();
+  showLoading('Loading ' + (channel.name || 'channel') + '...');
+  channelNameTop.textContent = channel.name || 'Live TV';
+  app.classList.remove('paused');
+  saveState();
+
+  // Mark active in grid
+  renderChannels(channelSearch.value);
+
+  // Load fresh cookie
+  state.cookie = await loadCookie(channel.id);
+  console.log('[Cookie]', state.cookie ? 'OK' : 'MISSING');
+
+  // Setup player if needed
+  if (!state.player && !initShaka()) return;
+  await setupPlayer(channel);
+
+  // Collect URLs
+  const urls = [channel.url, channel.url1, channel.url2, channel.url3]
+    .filter(Boolean)
+    .map(u => u.replace('bpk-tv//', 'bpk-tv/'));
+
+  if (!urls.length) {
+    showError('No stream URL for this channel.');
+    return;
+  }
+
+  // Try each URL with retries
+  let loaded = false;
+  for (const url of urls) {
+    console.log('[Try]', url);
+    for (let attempt = 1; attempt <= CONFIG.MAX_URL_RETRIES; attempt++) {
+      try {
+        // Refetch cookie on retry attempts
+        if (attempt > 1) {
+          state.cookie = await loadCookie(channel.id);
+          console.log('[Cookie refreshed]', state.cookie ? 'OK' : 'MISSING');
+        }
+
+        await state.player.load(url);
+        await video.play().catch(() => {});
+        loaded = true;
+        console.log('[SUCCESS]', url);
+        break;
+      } catch (e) {
+        state.lastError = e;
+        console.warn(`[Fail] URL ${url.slice(0, 60)}... attempt ${attempt}:`, e);
+      }
+    }
+    if (loaded) break;
+  }
+
+  if (loaded) {
+    hideLoading();
+    app.classList.remove('paused');
+    startControlsAutoHide();
+  } else {
+    showError('Could not load this channel. The stream may be offline or the token expired.');
+  }
+}
+
+/* ════════════════════════════════════════════════════════════════════════
+   VIDEO EVENTS
+   ════════════════════════════════════════════════════════════════════════ */
+video.addEventListener('playing', () => {
+  state.isPlaying = true;
+  hideLoading();
+  app.classList.remove('paused');
+  playBtn.innerHTML = '<svg viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="5" width="4.2" height="14" rx="1.3"/><rect x="13.8" y="5" width="4.2" height="14" rx="1.3"/></svg>';
+});
+
+video.addEventListener('pause', () => {
+  state.isPlaying = false;
+  app.classList.add('paused');
+  playBtn.innerHTML = '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.7v12.6c0 .8.9 1.3 1.6.9l10-6.3c.6-.4.6-1.4 0-1.8l-10-6.3C8.9 4.4 8 4.9 8 5.7z"/></svg>';
+});
+
+video.addEventListener('waiting', () => {
+  if (!state.isPlaying) return;
+  showLoading('Buffering...');
+});
+
+video.addEventListener('error', () => {
+  if (state.lastError) return; // handled elsewhere
+  showError('Video playback error.');
+});
+
+/* ════════════════════════════════════════════════════════════════════════
+   CONTROLS
+   ════════════════════════════════════════════════════════════════════════ */
+function showControls() {
+  app.classList.add('controls-show');
+  app.classList.remove('hide-cursor');
+  clearTimeout(state.controlsTimer);
+  state.controlsTimer = setTimeout(() => {
+    if (state.isPlaying) {
+      app.classList.remove('controls-show');
+      app.classList.add('hide-cursor');
+    }
+  }, 3000);
+}
+
+function startControlsAutoHide() {
+  showControls();
+}
+
+app.addEventListener('mousemove', showControls);
+app.addEventListener('touchstart', showControls, { passive: true });
+
+// Play/Pause
+playBtn.onclick = () => {
+  if (video.paused) video.play().catch(() => {});
+  else video.pause();
+};
+
+// Volume
+function paintVolume() {
+  const v = state.muted ? 0 : state.volume;
+  volumeRange.value = v;
+  volumeRange.style.setProperty('--vp', Math.round(v * 100) + '%');
+  muteBtn.innerHTML = (state.muted || v === 0)
+    ? '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5 6.5 9H4a1 1 0 0 0-1 1v4a1 1 0 0 0 1 1h2.5l4.5 4z"/><path d="m16 9.5 5 5M21 9.5l-5 5"/></svg>'
+    : '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5 6.5 9H4a1 1 0 0 0-1 1v4a1 1 0 0 0 1 1h2.5l4.5 4z"/><path d="M15.5 8.6a5 5 0 0 1 0 6.8M18.6 5.6a9 9 0 0 1 0 12.8"/></svg>';
+  video.volume = state.volume;
+  video.muted = state.muted;
+}
+
+volumeRange.oninput = () => {
+  state.volume = +volumeRange.value;
+  state.muted = state.volume === 0;
+  paintVolume();
+  saveState();
+};
+
+muteBtn.onclick = () => {
+  state.muted = !state.muted;
+  paintVolume();
+  saveState();
+  showToast(state.muted ? 'Muted' : 'Unmuted');
+};
+
+volumeWrap.addEventListener('mouseenter', () => volumeWrap.classList.add('open'));
+volumeWrap.addEventListener('mouseleave', () => volumeWrap.classList.remove('open'));
+
+// Fit mode
+fitBtn.onclick = () => {
+  state.fitIdx = (state.fitIdx + 1) % CONFIG.FIT_MODES.length;
+  const mode = CONFIG.FIT_MODES[state.fitIdx];
+  video.style.objectFit = mode;
+  fitBtn.textContent = CONFIG.FIT_LABELS[state.fitIdx];
+  showToast('Video: ' + CONFIG.FIT_LABELS[state.fitIdx]);
+  saveState();
+};
+
+// Fullscreen
+fsBtn.onclick = () => {
+  if (document.fullscreenElement) {
+    document.exitFullscreen().catch(() => {});
+  } else {
+    app.requestFullscreen().catch(() => {
+      if (video.webkitEnterFullscreen) video.webkitEnterFullscreen();
+    });
+  }
+};
+
+document.addEventListener('fullscreenchange', () => {
+  const on = !!document.fullscreenElement;
+  fsBtn.innerHTML = on
+    ? '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4v3.5A1.5 1.5 0 0 1 7.5 9H4M20 9h-3.5A1.5 1.5 0 0 1 15 7.5V4M15 20v-3.5a1.5 1.5 0 0 1 1.5-1.5H20M4 15h3.5A1.5 1.5 0 0 1 9 16.5V20"/></svg>'
+    : '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9V5.5A1.5 1.5 0 0 1 5.5 4H9M15 4h3.5A1.5 1.5 0 0 1 20 5.5V9M20 15v3.5a1.5 1.5 0 0 1-1.5 1.5H15M9 20H5.5A1.5 1.5 0 0 1 4 18.5V15"/></svg>';
+});
+
+// PiP
+if (!document.pictureInPictureEnabled) pipBtn.style.display = 'none';
+pipBtn.onclick = () => {
+  if (document.pictureInPictureElement) {
+    document.exitPictureInPicture().catch(() => {});
+  } else {
+    video.requestPictureInPicture().catch(() => showToast('PiP not supported'));
+  }
+};
+
+// Channels panel
+channelsBtn.onclick = () => openPanel();
+panelBackdrop.onclick = () => closePanel();
+channelSearch.oninput = e => renderChannels(e.target.value);
+
+// Retry button
+retryBtn.onclick = () => {
+  if (state.currentChannel) playChannel(state.currentChannel);
+};
+
+/* ════════════════════════════════════════════════════════════════════════
+   KEYBOARD SHORTCUTS
+   ════════════════════════════════════════════════════════════════════════ */
+document.addEventListener('keydown', e => {
+  // Don't trigger when typing
+  if (['INPUT', 'TEXTAREA'].includes(e.target.tagName)) return;
+
+  const k = e.key.toLowerCase();
+  if (k === ' ' || k === 'k') { e.preventDefault(); playBtn.click(); }
+  else if (k === 'f') { e.preventDefault(); fsBtn.click(); }
+  else if (k === 'm') { e.preventDefault(); muteBtn.click(); }
+  else if (k === 'c') { e.preventDefault(); openPanel(); }
+  else if (k === 'escape') { closePanel(); }
+  else if (k === 'arrowup') {
+    e.preventDefault();
+    state.volume = Math.min(1, state.volume + 0.1);
+    state.muted = false;
+    paintVolume();
+    showToast('Volume ' + Math.round(state.volume * 100) + '%');
+  } else if (k === 'arrowdown') {
+    e.preventDefault();
+    state.volume = Math.max(0, state.volume - 0.1);
+    state.muted = state.volume === 0;
+    paintVolume();
+    showToast('Volume ' + Math.round(state.volume * 100) + '%');
+  }
+});
+
+/* ════════════════════════════════════════════════════════════════════════
+   INIT
+   ════════════════════════════════════════════════════════════════════════ */
+(async function init() {
+  console.log('[PROXY]', CONFIG.PROXY);
+
+  // Restore saved state
+  const saved = loadSavedState();
+  if (typeof saved.fitIdx === 'number') {
+    state.fitIdx = saved.fitIdx % CONFIG.FIT_MODES.length;
+    video.style.objectFit = CONFIG.FIT_MODES[state.fitIdx];
+    fitBtn.textContent = CONFIG.FIT_LABELS[state.fitIdx];
+  }
+  if (typeof saved.volume === 'number') state.volume = saved.volume;
+  if (typeof saved.muted === 'boolean') state.muted = saved.muted;
+  paintVolume();
+
+  // Load channels
+  showLoading('Loading channels...');
+  try {
+    state.channels = await loadChannels();
+    console.log('[Channels]', state.channels.length);
+    if (!state.channels.length) {
+      showError('Channel list is empty.');
+      return;
+    }
+  } catch (e) {
+    console.error('[Channels Error]', e);
+    showError('Could not load channel list. Make sure Vercel proxy is deployed.');
+    return;
+  }
+
+  // Render panel
+  renderChannels('');
+
+  // Pick channel: URL param > saved > first
+  const params = new URLSearchParams(location.search);
+  const reqId = params.get('id') || params.get('ch');
+  let channel = null;
+
+  if (reqId) {
+    channel = state.channels.find(c => String(c.id) === String(reqId));
+  }
+  if (!channel && saved.channelId) {
+    channel = state.channels.find(c => String(c.id) === String(saved.channelId));
+  }
+  if (!channel) channel = state.channels[0];
+
+  await playChannel(channel);
+})();
+</script>
+</body>
+</html>
